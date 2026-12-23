@@ -27,26 +27,21 @@ class ABAI:
         self.history: List[Dict[str, Any]] = []
         self.modules = {}
         self.initialized = False
-
         self.initialize()
 
     def initialize(self):
-        """Initialize and connect all available modules"""
-
         if integration is not None:
             try:
                 integration.initialize()
                 self.modules = integration.modules
                 self.initialized = True
-                logger.info("AB-AI modules initialized")
+                logger.info("AB-AI initialized successfully")
             except Exception as error:
                 logger.error("Initialization error: %s", error)
 
         return self.initialized
 
     def _call_module(self, module_name, methods, text):
-        """Call the first available compatible module method."""
-
         module = self.modules.get(module_name)
 
         if module is None:
@@ -113,7 +108,7 @@ class ABAI:
         result = self._call_module(
             "generation",
             ["generate", "generate_text", "create", "respond"],
-            text
+            str(text)
         )
 
         return result if result is not None else text
@@ -139,6 +134,9 @@ class ABAI:
     def get_history(self):
         return self.history.copy()
 
+    def clear_history(self):
+        self.history.clear()
+
     def get_status(self):
         return {
             "name": self.name,
@@ -150,7 +148,6 @@ class ABAI:
 
 
 if __name__ == "__main__":
-
     ai = ABAI()
 
     print("AB-AI Central Engine v0.2")
