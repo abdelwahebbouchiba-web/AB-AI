@@ -1,16 +1,22 @@
 
 """
-AB-AI Integration Engine
+AB-AI — Integration Engine
+Version: 1.1.0
 Author: Abdelwahab Bouchiba
-Version: 1.0.0
 
-Central module loader and integration manager.
-Supports package and standalone imports.
+Responsibilities:
+- Load internal modules
+- Manage module availability
+- Register engine instances
+- Provide module access
+- Track initialization errors
+- Support clean shutdown
+
+No external dependencies.
 """
 
 import importlib
 import logging
-from typing import Any, Dict, Optional
 
 
 logger = logging.getLogger("AB-AI.Integration")
@@ -18,7 +24,7 @@ logger = logging.getLogger("AB-AI.Integration")
 
 class IntegrationEngine:
 
-    VERSION = "1.0.0"
+    VERSION = "1.1.0"
 
     MODULE_NAMES = (
         "language",
@@ -28,59 +34,90 @@ class IntegrationEngine:
     )
 
     def __init__(self):
-        self.modules: Dict[str, Any] = {}
-        self.instances: Dict[str, Any] = {}
-        self.available: Dict[str, bool] = {}
-        self.errors: Dict[str, str] = {}
+
+        self.modules = {}
+        self.instances = {}
+        self.available = {}
+        self.errors = {}
         self.initialized = False
 
-    def _import_module(self, name: str):
+    # --------------------------------------------------
+    # MODULE IMPORT
+    # --------------------------------------------------
+
+    def _import_module(self, name):
+
         if __package__:
+
             try:
                 return importlib.import_module(
-                    f".{name}",
+                    "." + name,
                     package=__package__
                 )
+
             except ModuleNotFoundError as error:
-                # Fall back only when the requested module itself
-                # or its package path cannot be found.
-                if error.name not in (
-                    f"{__package__}.{name}",
-                    __package__,
-                ):
+
+                expected_name = (
+                    __package__ + "." + name
+                )
+
+                if error.name != expected_name:
                     raise
 
         return importlib.import_module(name)
 
-    def load_module(self, name: str) -> bool:
+    # --------------------------------------------------
+    # MODULE LOADING
+    # --------------------------------------------------
+
+    def load_module(self, name):
+
+        if not isinstance(name, str):
+            return None
+
         if name not in self.MODULE_NAMES:
-            self.errors[name] = "Unknown module"
-            return False
+            self.errors[name] = "unsupported_module"
+            self.available[name] = False
+            return None
 
         try:
+
             module = self._import_module(name)
 
             self.modules[name] = module
             self.available[name] = True
             self.errors.pop(name, None)
 
-            logger.info("Loaded module: %s", name)
-            return True
+            return module
 
         except Exception as error:
+
             self.modules.pop(name, None)
             self.available[name] = False
             self.errors[name] = str(error)
 
-            logger.exception("Failed to load module: %s", name)
-            return False
+            logger.exception(
+                "Failed to load module: %s",
+                name
+            )
 
-    def initialize(self) -> Dict[str, bool]:
+            return None
+
+    # --------------------------------------------------
+    # INITIALIZATION
+    # --------------------------------------------------
+
+    def initialize(self):
+
         self.modules.clear()
+        self.instances.clear()
         self.available.clear()
         self.errors.clear()
 
+        self.initialized = False
+
         for name in self.MODULE_NAMES:
+
             self.load_module(name)
 
         self.initialized = all(
@@ -88,41 +125,54 @@ class IntegrationEngine:
             for name in self.MODULE_NAMES
         )
 
-        logger.info(
-            "Integration initialized: %s",
-            self.initialized
-        )
+        return self.initialized
 
-        return self.available.copy()
+    # --------------------------------------------------
+    # MODULE ACCESS
+    # --------------------------------------------------
 
-    def get_module(self, name: str) -> Optional[Any]:
+    def get_module(self, name):
+
+        if not isinstance(name, str):
+            return None
+
         return self.modules.get(name)
 
-    def call(
-        self,
-        module_name: str,
-        method_name: str,
-        *args,
-        **kwargs
-    ) -> Any:
+    # --------------------------------------------------
+    # METHOD CALLING
+    # --------------------------------------------------
+
+    def call(self, module_name, method_name, *args, **kwargs):
 
         module = self.get_module(module_name)
 
         if module is None:
-            raise RuntimeError(
-                f"Module not loaded: {module_name}"
-            )
+            return None
 
         method = getattr(module, method_name, None)
 
         if not callable(method):
-            raise AttributeError(
-                f"Method not found: {module_name}.{method_name}"
+            return None
+
+        try:
+            return method(*args, **kwargs)
+
+        except Exception:
+
+            logger.exception(
+                "Module method failed: %s.%s",
+                module_name,
+                method_name
             )
 
-        return method(*args, **kwargs)
+            return None
 
-    def register_instance(self, name: str, instance: Any) -> bool:
+    # --------------------------------------------------
+    # INSTANCE REGISTRATION
+    # --------------------------------------------------
+
+    def register_instance(self, name, instance):
+
         if not isinstance(name, str) or not name.strip():
             return False
 
@@ -130,43 +180,90 @@ class IntegrationEngine:
             return False
 
         self.instances[name] = instance
+
         return True
 
-    def get_instance(self, name: str) -> Optional[Any]:
+    def get_instance(self, name):
+
+        if not isinstance(name, str):
+            return None
+
         return self.instances.get(name)
 
-    def get_status(self) -> Dict[str, Any]:
+    # --------------------------------------------------
+    # STATUS
+    # --------------------------------------------------
+
+    def get_status(self):
+
         return {
             "engine": "AB-AI Integration Engine",
             "version": self.VERSION,
             "initialized": self.initialized,
-            "modules": self.available.copy(),
+            "loaded_modules": list(self.modules.keys()),
+            "available_modules": dict(self.available),
+            "registered_instances": list(self.instances.keys()),
             "loaded_count": len(self.modules),
             "total_modules": len(self.MODULE_NAMES),
-            "registered_instances": len(self.instances),
-            "errors": self.errors.copy(),
+            "errors": dict(self.errors),
         }
 
+    # --------------------------------------------------
+    # SHUTDOWN
+    # --------------------------------------------------
+
     def shutdown(self):
-        self.instances.clear()
+
         self.modules.clear()
+        self.instances.clear()
         self.available.clear()
         self.errors.clear()
+
         self.initialized = False
 
-        logger.info("Integration engine shut down")
+        return True
 
+
+# --------------------------------------------------
+# GLOBAL INSTANCE
+# --------------------------------------------------
 
 integration = IntegrationEngine()
 
 
-def initialize() -> Dict[str, bool]:
+# --------------------------------------------------
+# PUBLIC FUNCTIONS
+# --------------------------------------------------
+
+def initialize():
     return integration.initialize()
 
 
-def get_status() -> Dict[str, Any]:
+def get_status():
     return integration.get_status()
 
 
 def shutdown():
-    integration.shutdown()
+    return integration.shutdown()
+
+
+# --------------------------------------------------
+# BASIC TEST
+# --------------------------------------------------
+
+if __name__ == "__main__":
+
+    print("=" * 45)
+    print("AB-AI INTEGRATION ENGINE")
+    print("Version:", IntegrationEngine.VERSION)
+    print("=" * 45)
+
+    result = initialize()
+
+    print("\nInitialization:", result)
+    print("\nSystem status:")
+    print(get_status())
+
+    shutdown()
+
+    print("\nShutdown: SUCCESS")
