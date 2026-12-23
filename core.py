@@ -1,383 +1,173 @@
 
 """
-AB-AI — Core Intelligence Engine
-Version: 1.0.0
+AB-AI - Central Core Engine
 Author: Abdelwahab Bouchiba
-
-Supported languages:
-- Modern Standard Arabic
-- Standard French
-- Standard English
-
-No dialects. No additional languages.
+Version: 0.2
 """
 
-from __future__ import annotations
-
-import json
-import re
-import unicodedata
-
 from datetime import datetime
-from pathlib import Path
-from typing import Optional
+import logging
+from typing import Any, Dict, List
+
+try:
+    from integration import integration
+except ImportError:
+    integration = None
+
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("AB-AI")
 
 
 class ABAI:
 
-    VERSION = "1.0.0"
-    NAME = "AB-AI"
+    def __init__(self):
+        self.name = "AB-AI"
+        self.version = "0.2"
+        self.history: List[Dict[str, Any]] = []
+        self.modules = {}
+        self.initialized = False
 
-    LANGUAGES = ("ar", "fr", "en")
+        self.initialize()
 
-    LANGUAGE_NAMES = {
-        "ar": "العربية الفصحى",
-        "fr": "Français",
-        "en": "English"
-    }
+    def initialize(self):
+        """Initialize and connect all available modules."""
 
-    DIALECT_MARKERS = {
-        "ar": {
-            "شنوة", "شنو", "كيفاش", "برشة",
-            "باهي", "نحب", "نجم", "توا",
-            "علاش", "وينك", "قداش", "مريقل"
-        }
-    }
+        if integration is not None:
+            try:
+                integration.initialize()
+                self.modules = integration.modules
+                self.initialized = True
+                logger.info("AB-AI modules initialized")
+            except Exception as error:
+                logger.error("Initialization error: %s", error)
 
-    MESSAGES = {
-        "ar": {
-            "welcome": "مرحباً، أنا AB-AI. كيف يمكنني مساعدتك؟",
-            "empty": "يرجى كتابة طلبك أولاً.",
-            "unsupported": "هذه اللغة غير مدعومة. اللغات المتاحة: العربية الفصحى والفرنسية والإنجليزية.",
-            "dialect": "يرجى استخدام اللغة العربية الفصحى دون لهجات.",
-            "identity": "أنا AB-AI، نظام ذكاء اصطناعي قيد التطوير.",
-            "time": "الوقت الحالي: ",
-            "help": "يمكنني استقبال النصوص وتحليل الطلبات وإدارة سجل المحادثة.",
-            "unknown": "استقبلت طلبك، لكنني لا أملك بعد معلومات كافية لتقديم إجابة موثوقة."
-        },
-        "fr": {
-            "welcome": "Bonjour, je suis AB-AI. Comment puis-je vous aider ?",
-            "empty": "Veuillez saisir votre demande.",
-            "unsupported": "Cette langue n'est pas prise en charge. Langues disponibles : arabe standard, français et anglais.",
-            "dialect": "Veuillez utiliser le français standard, sans dialectes.",
-            "identity": "Je suis AB-AI, un système d'intelligence artificielle en développement.",
-            "time": "Heure actuelle : ",
-            "help": "Je peux recevoir des textes, analyser des demandes et gérer l'historique des conversations.",
-            "unknown": "J'ai reçu votre demande, mais je ne dispose pas encore de suffisamment d'informations pour fournir une réponse fiable."
-        },
-        "en": {
-            "welcome": "Hello, I am AB-AI. How can I help you?",
-            "empty": "Please enter your request.",
-            "unsupported": "This language is not supported. Available languages: Standard Arabic, French and English.",
-            "dialect": "Please use standard English without dialects.",
-            "identity": "I am AB-AI, an artificial intelligence system under development.",
-            "time": "Current time: ",
-            "help": "I can receive text, analyze requests and manage conversation history.",
-            "unknown": "I received your request, but I do not yet have enough information to provide a reliable answer."
-        }
-    }
+        return self.initialized
 
-    def __init__(self, memory_file="ab_ai_memory.json"):
+    def _call_module(self, module_name, methods, text):
+        """Call the first available compatible module method."""
 
-        self.name = self.NAME
-        self.version = self.VERSION
+        module = self.modules.get(module_name)
 
-        self.memory_file = Path(memory_file)
-        self.history = []
+        if module is None:
+            return None
 
-        self.load_memory()
+        for method_name in methods:
+            method = getattr(module, method_name, None)
 
-    # -------------------------
-    # TEXT NORMALIZATION
-    # -------------------------
+            if callable(method):
+                try:
+                    return method(text)
+                except Exception as error:
+                    logger.warning(
+                        "%s.%s failed: %s",
+                        module_name,
+                        method_name,
+                        error
+                    )
 
-    def normalize(self, text: str) -> str:
+        return None
 
+    def understand(self, text):
         if not isinstance(text, str):
             return ""
 
-        text = unicodedata.normalize("NFC", text)
         text = text.strip()
 
-        return re.sub(r"\s+", " ", text)
-
-    # -------------------------
-    # LANGUAGE DETECTION
-    # -------------------------
-
-    def detect_language(self, text: str) -> Optional[str]:
-
-        text = self.normalize(text)
-
         if not text:
-            return None
+            return ""
 
-        arabic_chars = len(
-            re.findall(r"[\u0600-\u06FF]", text)
+        result = self._call_module(
+            "language",
+            ["understand", "process", "analyze", "detect_language"],
+            text
         )
 
-        latin_words = re.findall(
-            r"[a-zA-ZÀ-ÿ]+", text.lower()
+        return result if result is not None else text
+
+    def think(self, text):
+        result = self._call_module(
+            "reasoning",
+            ["think", "reason", "analyze", "solve"],
+            text
         )
 
-        if arabic_chars > 0:
-            return "ar"
-
-        if not latin_words:
-            return None
-
-        words = set(latin_words)
-
-        french_markers = {
-            "bonjour", "merci", "comment", "pourquoi",
-            "avec", "vous", "nous", "une", "des",
-            "les", "est", "sont", "je", "suis",
-            "dans", "pour", "français", "aidez"
-        }
-
-        english_markers = {
-            "hello", "the", "what", "where", "when",
-            "how", "why", "with", "you", "your",
-            "this", "that", "is", "are", "please",
-            "help", "english", "can"
-        }
-
-        fr_score = len(words & french_markers)
-        en_score = len(words & english_markers)
-
-        if fr_score > en_score:
-            return "fr"
-
-        if en_score > fr_score:
-            return "en"
-
-        # Ambiguous Latin text is not classified by guess.
-        return None
-
-    # -------------------------
-    # INPUT VALIDATION
-    # -------------------------
-
-    def validate_input(self, text: str):
-
-        text = self.normalize(text)
-
-        if not text:
-            return False, None, "empty"
-
-        language = self.detect_language(text)
-
-        if language is None:
-            return False, None, "unsupported"
-
-        if language == "ar":
-
-            words = set(re.findall(
-                r"[\u0600-\u06FF]+", text
-            ))
-
-            if words & self.DIALECT_MARKERS["ar"]:
-                return False, language, "dialect"
-
-        return True, language, None
-
-    # -------------------------
-    # BASIC INTENT ANALYSIS
-    # -------------------------
-
-    def analyze_intent(self, text: str, language: str):
-
-        text = text.lower()
-
-        patterns = {
-            "identity": {
-                "ar": ["من أنت", "ما اسمك", "اسمك"],
-                "fr": ["qui es-tu", "ton nom", "votre nom"],
-                "en": ["who are you", "your name", "what is your name"]
-            },
-
-            "time": {
-                "ar": ["الوقت", "الساعة", "كم الساعة"],
-                "fr": ["heure", "quelle heure"],
-                "en": ["time", "what time", "current time"]
-            },
-
-            "help": {
-                "ar": ["مساعدة", "ماذا تستطيع", "قدراتك"],
-                "fr": ["aide", "capacités", "que peux-tu"],
-                "en": ["help", "capabilities", "what can you do"]
-            }
-        }
-
-        for intent, languages in patterns.items():
-
-            for phrase in languages[language]:
-
-                if phrase in text:
-                    return intent
-
-        return "general"
-
-    # -------------------------
-    # RESPONSE ENGINE
-    # -------------------------
-
-    def think(self, text: str, language: str):
-
-        intent = self.analyze_intent(text, language)
-
-        messages = self.MESSAGES[language]
-
-        if intent == "identity":
-            return messages["identity"]
-
-        if intent == "time":
-
-            current_time = datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
-
-            return messages["time"] + current_time
-
-        if intent == "help":
-            return messages["help"]
-
-        return messages["unknown"]
-
-    # -------------------------
-    # MEMORY MANAGEMENT
-    # -------------------------
-
-    def load_memory(self):
-
-        if not self.memory_file.exists():
-            self.history = []
-            return
-
-        try:
-            with self.memory_file.open(
-                "r", encoding="utf-8"
-            ) as file:
-
-                data = json.load(file)
-
-                if isinstance(data, list):
-                    self.history = data
-                else:
-                    self.history = []
-
-        except (OSError, ValueError):
-            self.history = []
-
-    def save_memory(self):
-
-        try:
-            with self.memory_file.open(
-                "w", encoding="utf-8"
-            ) as file:
-
-                json.dump(
-                    self.history[-1000:],
-                    file,
-                    ensure_ascii=False,
-                    indent=2
-                )
-
-            return True
-
-        except OSError:
-            return False
-
-    def clear_memory(self):
-
-        self.history = []
-        return self.save_memory()
-
-    # -------------------------
-    # MAIN RESPONSE
-    # -------------------------
-
-    def respond(self, text: str):
-
-        valid, language, error = self.validate_input(text)
-
-        if not valid:
-
-            if error == "empty":
-                return self.MESSAGES["ar"]["empty"]
-
-            if error == "dialect":
-                return self.MESSAGES["ar"]["dialect"]
-
-            return self.MESSAGES["ar"]["unsupported"]
-
-        question = self.normalize(text)
-
-        answer = self.think(question, language)
-
-        record = {
-            "timestamp": datetime.now().isoformat(),
-            "language": language,
-            "question": question,
-            "answer": answer
-        }
-
-        self.history.append(record)
-
-        self.history = self.history[-1000:]
-
-        self.save_memory()
+        if result is not None:
+            return result
+
+        question = str(text).lower()
+
+        if any(word in question for word in
+               ["مرحبا", "سلام", "hello", "bonjour"]):
+            return "Hello! I am AB-AI. How can I help you?"
+
+        if "اسمك" in question or "your name" in question:
+            return "I am AB-AI, an independent AI system."
+
+        if "الوقت" in question or "time" in question:
+            return datetime.now().strftime("%H:%M:%S")
+
+        return text
+
+    def generate(self, text):
+        result = self._call_module(
+            "generation",
+            ["generate", "generate_text", "create", "respond"],
+            text
+        )
+
+        return result if result is not None else text
+
+    def respond(self, text):
+        if not isinstance(text, str) or not text.strip():
+            return "Please enter a valid message."
+
+        understood = self.understand(text)
+        reasoning = self.think(understood)
+        answer = self.generate(str(reasoning))
+
+        self.history.append({
+            "question": text,
+            "understanding": understood,
+            "reasoning": reasoning,
+            "answer": answer,
+            "timestamp": datetime.now().isoformat()
+        })
 
         return answer
 
-    # -------------------------
-    # SYSTEM INFORMATION
-    # -------------------------
+    def get_history(self):
+        return self.history.copy()
 
-    def system_info(self):
-
+    def get_status(self):
         return {
             "name": self.name,
             "version": self.version,
-            "supported_languages": list(self.LANGUAGES),
-            "language_names": self.LANGUAGE_NAMES,
-            "history_records": len(self.history),
-            "memory_enabled": True
+            "initialized": self.initialized,
+            "modules": list(self.modules.keys()),
+            "history_count": len(self.history)
         }
 
-
-# -------------------------
-# APPLICATION ENTRY POINT
-# -------------------------
 
 if __name__ == "__main__":
 
     ai = ABAI()
 
-    print("=" * 40)
-    print("AB-AI")
-    print("Version:", ai.version)
-    print("Author: Abdelwahab Bouchiba")
-    print("=" * 40)
-
-    print(ai.MESSAGES["en"]["welcome"])
-    print("Type exit to close.")
+    print("AB-AI Central Engine v0.2")
+    print("Type 'exit' to stop.")
 
     while True:
-
         try:
             user_input = input("\nYou: ")
 
-            if user_input.strip().lower() in {
-                "exit", "quit"
-            }:
-                print("AB-AI: Goodbye.")
+            if user_input.lower().strip() == "exit":
                 break
 
-            response = ai.respond(user_input)
-
-            print("\nAB-AI:", response)
+            print("\nAB-AI:", ai.respond(user_input))
 
         except KeyboardInterrupt:
-            print("\nAB-AI: Goodbye.")
             break
+
+        except Exception as error:
+            logger.error("Runtime error: %s", error)
+            print("An error occurred. Please try again.")
