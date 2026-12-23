@@ -1,13 +1,14 @@
 
 """
 AB-AI — Memory Engine
-Version: 1.0.0
+Version: 1.1.0
 Author: Abdelwahab Bouchiba
 
 Persistent conversation memory.
 No external dependencies.
 """
 
+import copy
 import json
 import os
 import threading
@@ -18,12 +19,17 @@ from datetime import datetime, timezone
 
 class MemoryEngine:
 
-    VERSION = "1.0.0"
+    VERSION = "1.1.0"
     DEFAULT_DIRECTORY = "data"
     DEFAULT_FILENAME = "memory.json"
 
     MAX_MESSAGE_LENGTH = 100000
     MAX_CONVERSATIONS = 10000
+    MAX_TITLE_LENGTH = 200
+
+    ALLOWED_ROLES = {
+        "system", "user", "assistant", "tool"
+    }
 
     def __init__(self, directory=None, filename=None):
 
@@ -46,25 +52,15 @@ class MemoryEngine:
 
         self._initialize()
 
-    # TIME
-
     @staticmethod
     def _timestamp():
-
-        return datetime.now(
-            timezone.utc
-        ).isoformat()
-
-    # INITIALIZATION
+        return datetime.now(timezone.utc).isoformat()
 
     def _initialize(self):
 
         with self.lock:
 
-            os.makedirs(
-                self.directory,
-                exist_ok=True
-            )
+            os.makedirs(self.directory, exist_ok=True)
 
             if os.path.exists(self.filepath):
 
@@ -73,10 +69,8 @@ class MemoryEngine:
                         "Memory file is invalid or corrupted"
                     )
 
-            else:
-                self._save()
-
-    # VALIDATION
+            elif not self._save():
+                raise OSError("Unable to initialize memory storage")
 
     def _validate_data(self, data):
 
@@ -99,6 +93,9 @@ class MemoryEngine:
             if not isinstance(conversation.get("id"), str):
                 return False
 
+            if not isinstance(conversation.get("title"), str):
+                return False
+
             if not isinstance(conversation.get("messages"), list):
                 return False
 
@@ -110,14 +107,21 @@ class MemoryEngine:
                 if not isinstance(message.get("content"), str):
                     return False
 
-                if message.get("role") not in {
-                    "system", "user", "assistant", "tool"
-                }:
+                if len(message["content"]) > self.MAX_MESSAGE_LENGTH:
+                    return False
+
+                role = message.get("role")
+
+                if not isinstance(role, str):
+                    return False
+
+                if role not in self.ALLOWED_ROLES:
+                    return False
+
+                if not isinstance(message.get("metadata", {}), dict):
                     return False
 
         return True
-
-    # SAVE
 
     def _save(self):
 
@@ -162,8 +166,6 @@ class MemoryEngine:
 
                 return False
 
-    # LOAD
-
     def load(self):
 
         with self.lock:
@@ -185,7 +187,6 @@ class MemoryEngine:
                     return False
 
                 self.data = loaded
-
                 return True
 
             except (
@@ -193,10 +194,7 @@ class MemoryEngine:
                 json.JSONDecodeError,
                 UnicodeDecodeError
             ):
-
                 return False
-
-    # FIND CONVERSATION
 
     def _find_conversation(self, conversation_id):
 
@@ -207,25 +205,26 @@ class MemoryEngine:
 
         return None
 
-    # CREATE CONVERSATION
-
     def create_conversation(self, title="New conversation"):
 
         if not isinstance(title, str):
             return None
 
         title = title.strip() or "New conversation"
+        title = title[:self.MAX_TITLE_LENGTH]
 
         with self.lock:
 
             if len(self.data["conversations"]) >= self.MAX_CONVERSATIONS:
                 return None
 
+            now = self._timestamp()
+
             conversation = {
                 "id": str(uuid.uuid4()),
-                "title": title[:200],
-                "created_at": self._timestamp(),
-                "updated_at": self._timestamp(),
+                "title": title,
+                "created_at": now,
+                "updated_at": now,
                 "messages": []
             }
 
@@ -237,8 +236,6 @@ class MemoryEngine:
 
             return conversation["id"]
 
-    # ADD MESSAGE
-
     def add_message(
         self,
         conversation_id,
@@ -247,11 +244,10 @@ class MemoryEngine:
         metadata=None
     ):
 
-        allowed_roles = {
-            "system", "user", "assistant", "tool"
-        }
+        if not isinstance(role, str):
+            return False
 
-        if role not in allowed_roles:
+        if role not in self.ALLOWED_ROLES:
             return False
 
         if not isinstance(content, str):
@@ -265,19 +261,19 @@ class MemoryEngine:
 
         with self.lock:
 
-            conversation = self._find_conversation(
-                conversation_id
-            )
+            conversation = self._find_conversation(conversation_id)
 
             if conversation is None:
                 return False
+
+            previous_updated_at = conversation["updated_at"]
 
             message = {
                 "id": str(uuid.uuid4()),
                 "role": role,
                 "content": content,
                 "timestamp": self._timestamp(),
-                "metadata": metadata or {}
+                "metadata": copy.deepcopy(metadata or {})
             }
 
             conversation["messages"].append(message)
@@ -285,34 +281,25 @@ class MemoryEngine:
 
             if not self._save():
                 conversation["messages"].pop()
+                conversation["updated_at"] = previous_updated_at
                 return False
 
             return True
-
-    # GET CONVERSATION
 
     def get_conversation(self, conversation_id):
 
         with self.lock:
 
-            conversation = self._find_conversation(
-                conversation_id
-            )
+            conversation = self._find_conversation(conversation_id)
 
             if conversation is None:
                 return None
 
-            return json.loads(
-                json.dumps(conversation)
-            )
-
-    # GET HISTORY
+            return copy.deepcopy(conversation)
 
     def get_history(self, conversation_id, limit=None):
 
-        conversation = self.get_conversation(
-            conversation_id
-        )
+        conversation = self.get_conversation(conversation_id)
 
         if conversation is None:
             return []
@@ -321,14 +308,15 @@ class MemoryEngine:
 
         if limit is not None:
 
-            if not isinstance(limit, int) or limit < 0:
+            if not isinstance(limit, int) or isinstance(limit, bool):
+                return []
+
+            if limit < 0:
                 return []
 
             messages = messages[-limit:] if limit else []
 
         return messages
-
-    # LIST CONVERSATIONS
 
     def list_conversations(self):
 
@@ -338,14 +326,12 @@ class MemoryEngine:
                 {
                     "id": item["id"],
                     "title": item["title"],
-                    "created_at": item["created_at"],
-                    "updated_at": item["updated_at"],
+                    "created_at": item.get("created_at"),
+                    "updated_at": item.get("updated_at"),
                     "message_count": len(item["messages"])
                 }
                 for item in self.data["conversations"]
             ]
-
-    # SEARCH MEMORY
 
     def search(self, query):
 
@@ -353,7 +339,6 @@ class MemoryEngine:
             return []
 
         query = query.casefold()
-
         results = []
 
         with self.lock:
@@ -367,12 +352,10 @@ class MemoryEngine:
                         results.append({
                             "conversation_id": conversation["id"],
                             "conversation_title": conversation["title"],
-                            "message": message
+                            "message": copy.deepcopy(message)
                         })
 
         return results
-
-    # RENAME CONVERSATION
 
     def rename_conversation(self, conversation_id, new_title):
 
@@ -384,62 +367,51 @@ class MemoryEngine:
         if not new_title:
             return False
 
+        new_title = new_title[:self.MAX_TITLE_LENGTH]
+
         with self.lock:
 
-            conversation = self._find_conversation(
-                conversation_id
-            )
+            conversation = self._find_conversation(conversation_id)
 
             if conversation is None:
                 return False
 
             old_title = conversation["title"]
+            old_updated_at = conversation["updated_at"]
 
-            conversation["title"] = new_title[:200]
+            conversation["title"] = new_title
             conversation["updated_at"] = self._timestamp()
 
             if not self._save():
                 conversation["title"] = old_title
+                conversation["updated_at"] = old_updated_at
                 return False
 
             return True
-
-    # DELETE CONVERSATION
 
     def delete_conversation(self, conversation_id):
 
         with self.lock:
 
-            conversation = self._find_conversation(
-                conversation_id
-            )
+            conversation = self._find_conversation(conversation_id)
 
             if conversation is None:
                 return False
 
-            index = self.data["conversations"].index(
-                conversation
-            )
-
+            index = self.data["conversations"].index(conversation)
             self.data["conversations"].pop(index)
 
             if not self._save():
-                self.data["conversations"].insert(
-                    index,
-                    conversation
-                )
+                self.data["conversations"].insert(index, conversation)
                 return False
 
             return True
-
-    # CLEAR ALL MEMORY
 
     def clear(self):
 
         with self.lock:
 
             previous = self.data["conversations"]
-
             self.data["conversations"] = []
 
             if not self._save():
@@ -447,8 +419,6 @@ class MemoryEngine:
                 return False
 
             return True
-
-    # STATISTICS
 
     def statistics(self):
 
@@ -468,8 +438,6 @@ class MemoryEngine:
                 "version": self.VERSION
             }
 
-    # SYSTEM INFORMATION
-
     def system_info(self):
 
         return {
@@ -484,8 +452,6 @@ class MemoryEngine:
         }
 
 
-# TESTING
-
 if __name__ == "__main__":
 
     memory = MemoryEngine()
@@ -494,23 +460,25 @@ if __name__ == "__main__":
         "AB-AI test conversation"
     )
 
-    memory.add_message(
-        conversation_id,
-        "user",
-        "Hello AB-AI"
-    )
+    if conversation_id:
 
-    memory.add_message(
-        conversation_id,
-        "assistant",
-        "Welcome to AB-AI"
-    )
+        memory.add_message(
+            conversation_id,
+            "user",
+            "Hello AB-AI"
+        )
 
-    print("Conversation:")
-    print(memory.get_conversation(conversation_id))
+        memory.add_message(
+            conversation_id,
+            "assistant",
+            "Welcome to AB-AI"
+        )
 
-    print("\nStatistics:")
-    print(memory.statistics())
+        print("Conversation:")
+        print(memory.get_conversation(conversation_id))
 
-    print("\nSystem information:")
-    print(memory.system_info())
+        print("\nStatistics:")
+        print(memory.statistics())
+
+        print("\nSystem information:")
+        print(memory.system_info())
