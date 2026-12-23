@@ -1,170 +1,468 @@
 
 """
-AB-AI - Central Core Engine
+AB-AI — Central Core Engine
+Version: 1.0.0
 Author: Abdelwahab Bouchiba
-Version: 0.2
+
+Central engine connecting:
+- Language Engine
+- Reasoning Engine
+- Text Generation Engine
+- Memory Engine
+- Integration Engine
 """
 
-from datetime import datetime
+import inspect
 import logging
-from typing import Any, Dict, List
 
-try:
-    from integration import integration
-except ImportError:
-    integration = None
-
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("AB-AI")
+import integration
 
 
 class ABAI:
 
+    VERSION = "1.0.0"
+
     def __init__(self):
-        self.name = "AB-AI"
-        self.version = "0.2"
-        self.history: List[Dict[str, Any]] = []
+        self.logger = logging.getLogger("AB-AI")
         self.modules = {}
+        self.instances = {}
+        self.conversation_id = None
         self.initialized = False
+
         self.initialize()
 
+    # --------------------------------
+    # INITIALIZATION
+    # --------------------------------
+
     def initialize(self):
-        if integration is not None:
-            try:
-                integration.initialize()
-                self.modules = integration.modules
-                self.initialized = True
-                logger.info("AB-AI initialized successfully")
-            except Exception as error:
-                logger.error("Initialization error: %s", error)
 
-        return self.initialized
+        try:
+            integration.initialize()
+            self.modules = integration.integration.modules
 
-    def _call_module(self, module_name, methods, text):
+            self._create_engine("language", [
+                "LanguageEngine"
+            ])
+
+            self._create_engine("reasoning", [
+                "ReasoningEngine"
+            ])
+
+            self._create_engine("generation", [
+                "TextGenerationEngine",
+                "GenerationEngine"
+            ])
+
+            self._create_engine("memory", [
+                "MemoryEngine"
+            ])
+
+            self.initialized = bool(self.instances)
+
+            return self.get_status()
+
+        except Exception as error:
+            self.logger.exception("AB-AI initialization failed")
+            return {
+                "success": False,
+                "error": str(error)
+            }
+
+    def _create_engine(self, module_name, class_names):
+
         module = self.modules.get(module_name)
 
         if module is None:
+            self.logger.warning(
+                "Module unavailable: %s", module_name
+            )
             return None
 
-        for method_name in methods:
-            method = getattr(module, method_name, None)
+        for class_name in class_names:
 
-            if callable(method):
-                try:
-                    return method(text)
-                except Exception as error:
-                    logger.warning(
-                        "%s.%s failed: %s",
-                        module_name,
-                        method_name,
-                        error
-                    )
+            engine_class = getattr(
+                module, class_name, None
+            )
+
+            if engine_class is None:
+                continue
+
+            try:
+                instance = engine_class()
+                self.instances[module_name] = instance
+                return instance
+
+            except Exception:
+                self.logger.exception(
+                    "Could not create %s", class_name
+                )
 
         return None
 
+    def get_engine(self, name):
+        return self.instances.get(name)
+
+    # --------------------------------
+    # SAFE METHOD CALLING
+    # --------------------------------
+
+    @staticmethod
+    def _call_text_method(engine, method_names, text,
+                          language=None):
+
+        if engine is None:
+            return None
+
+        for method_name in method_names:
+
+            method = getattr(
+                engine, method_name, None
+            )
+
+            if not callable(method):
+                continue
+
+            try:
+                parameters = inspect.signature(
+                    method
+                ).parameters
+
+                kwargs = {}
+
+                if language is not None:
+                    if "language" in parameters:
+                        kwargs["language"] = language
+                    elif "lang" in parameters:
+                        kwargs["lang"] = language
+
+                return method(text, **kwargs)
+
+            except Exception:
+                continue
+
+        return None
+
+    # --------------------------------
+    # LANGUAGE UNDERSTANDING
+    # --------------------------------
+
     def understand(self, text):
-        if not isinstance(text, str):
-            return ""
 
-        text = text.strip()
+        if not isinstance(text, str) or not text.strip():
+            return {
+                "success": False,
+                "error": "empty_input"
+            }
 
-        if not text:
-            return ""
+        engine = self.get_engine("language")
 
-        result = self._call_module(
-            "language",
-            ["understand", "process", "analyze", "detect_language"],
-            text
-        )
-
-        return result if result is not None else text
-
-    def think(self, text):
-        result = self._call_module(
-            "reasoning",
-            ["think", "reason", "analyze", "solve"],
+        result = self._call_text_method(
+            engine,
+            ["analyze_text", "analyze", "process"],
             text
         )
 
         if result is not None:
             return result
 
-        question = str(text).lower()
+        return {
+            "success": False,
+            "text": text,
+            "error": "language_engine_unavailable"
+        }
 
-        if any(word in question for word in
-               ["مرحبا", "سلام", "hello", "bonjour"]):
-            return "Hello! I am AB-AI. How can I help you?"
+    # --------------------------------
+    # REASONING
+    # --------------------------------
 
-        if "اسمك" in question or "your name" in question:
-            return "I am AB-AI, an independent AI system."
+    def think(self, text):
 
-        if "الوقت" in question or "time" in question:
-            return datetime.now().strftime("%H:%M:%S")
+        engine = self.get_engine("reasoning")
 
-        return text
-
-    def generate(self, text):
-        result = self._call_module(
-            "generation",
-            ["generate", "generate_text", "create", "respond"],
-            str(text)
+        result = self._call_text_method(
+            engine,
+            ["reason", "analyze"],
+            text
         )
 
-        return result if result is not None else text
+        if result is not None:
+            return result
 
-    def respond(self, text):
+        return {
+            "success": False,
+            "error": "reasoning_engine_unavailable"
+        }
+
+    # --------------------------------
+    # TEXT GENERATION
+    # --------------------------------
+
+    def generate(self, text, language=None):
+
+        engine = self.get_engine("generation")
+
+        result = self._call_text_method(
+            engine,
+            [
+                "generate",
+                "generate_text",
+                "respond",
+                "create",
+                "expand"
+            ],
+            text,
+            language
+        )
+
+        if result is not None:
+            return result
+
+        return {
+            "success": False,
+            "error": "generation_engine_unavailable"
+        }
+
+    # --------------------------------
+    # MEMORY
+    # --------------------------------
+
+    def start_conversation(self, title="AB-AI Conversation"):
+
+        engine = self.get_engine("memory")
+
+        if engine is None:
+            return None
+
+        method = getattr(
+            engine, "create_conversation", None
+        )
+
+        if not callable(method):
+            return None
+
+        try:
+            parameters = inspect.signature(
+                method
+            ).parameters
+
+            if "title" in parameters:
+                result = method(title=title)
+            else:
+                result = method()
+
+            if isinstance(result, dict):
+                self.conversation_id = (
+                    result.get("id")
+                    or result.get("conversation_id")
+                )
+            else:
+                self.conversation_id = result
+
+            return self.conversation_id
+
+        except Exception:
+            self.logger.exception(
+                "Could not create conversation"
+            )
+            return None
+
+    def remember(self, role, content):
+
+        engine = self.get_engine("memory")
+
+        if engine is None or not content:
+            return False
+
+        if self.conversation_id is None:
+            self.start_conversation()
+
+        if self.conversation_id is None:
+            return False
+
+        method = getattr(
+            engine, "add_message", None
+        )
+
+        if not callable(method):
+            return False
+
+        try:
+            method(
+                self.conversation_id,
+                role,
+                content
+            )
+            return True
+
+        except Exception:
+            self.logger.exception(
+                "Could not save message"
+            )
+            return False
+
+    def get_history(self, limit=50):
+
+        engine = self.get_engine("memory")
+
+        if engine is None or self.conversation_id is None:
+            return []
+
+        method = getattr(
+            engine, "get_history", None
+        )
+
+        if not callable(method):
+            return []
+
+        try:
+            return method(
+                self.conversation_id,
+                limit=limit
+            )
+        except Exception:
+            return []
+
+    # --------------------------------
+    # MAIN RESPONSE PIPELINE
+    # --------------------------------
+
+    def respond(self, text, language=None):
+
         if not isinstance(text, str) or not text.strip():
-            return "Please enter a valid message."
+            return {
+                "success": False,
+                "error": "empty_input"
+            }
 
-        understood = self.understand(text)
-        reasoning = self.think(understood)
-        answer = self.generate(str(reasoning))
+        if not self.initialized:
+            return {
+                "success": False,
+                "error": "engine_not_initialized"
+            }
 
-        self.history.append({
-            "question": text,
-            "understanding": understood,
+        understanding = self.understand(text)
+
+        self.remember("user", text)
+
+        reasoning = self.think(text)
+
+        detected_language = language
+
+        if detected_language is None:
+            if isinstance(understanding, dict):
+                detected_language = (
+                    understanding.get("language")
+                    or understanding.get("detected_language")
+                )
+
+        generation = self.generate(
+            text,
+            detected_language
+        )
+
+        response = generation
+
+        if isinstance(generation, dict):
+            response = (
+                generation.get("text")
+                or generation.get("response")
+                or generation.get("result")
+                or generation
+            )
+
+        if isinstance(response, str):
+            self.remember("assistant", response)
+
+        return {
+            "success": True,
+            "input": text,
+            "language": detected_language,
+            "understanding": understanding,
             "reasoning": reasoning,
-            "answer": answer,
-            "timestamp": datetime.now().isoformat()
-        })
+            "response": response,
+            "conversation_id": self.conversation_id
+        }
 
-        return answer
-
-    def get_history(self):
-        return self.history.copy()
-
-    def clear_history(self):
-        self.history.clear()
+    # --------------------------------
+    # SYSTEM STATUS
+    # --------------------------------
 
     def get_status(self):
+
+        status = {}
+
+        for name, engine in self.instances.items():
+
+            info_method = getattr(
+                engine, "system_info", None
+            )
+
+            if callable(info_method):
+                try:
+                    status[name] = info_method()
+                except Exception:
+                    status[name] = "available"
+            else:
+                status[name] = "available"
+
         return {
-            "name": self.name,
-            "version": self.version,
+            "engine": "AB-AI",
+            "version": self.VERSION,
             "initialized": self.initialized,
-            "modules": list(self.modules.keys()),
-            "history_count": len(self.history)
+            "available_engines": list(
+                self.instances.keys()
+            ),
+            "engines": status
         }
 
 
+# --------------------------------
+# GLOBAL ENGINE
+# --------------------------------
+
+ai = ABAI()
+
+
+def initialize():
+    return ai.get_status()
+
+
+def understand(text):
+    return ai.understand(text)
+
+
+def think(text):
+    return ai.think(text)
+
+
+def generate(text, language=None):
+    return ai.generate(text, language)
+
+
+def respond(text, language=None):
+    return ai.respond(text, language)
+
+
+def get_status():
+    return ai.get_status()
+
+
+# --------------------------------
+# TEST
+# --------------------------------
+
 if __name__ == "__main__":
-    ai = ABAI()
 
-    print("AB-AI Central Engine v0.2")
-    print("Type 'exit' to stop.")
+    print("=" * 45)
+    print("AB-AI CENTRAL ENGINE")
+    print("Version:", ABAI.VERSION)
+    print("=" * 45)
 
-    while True:
-        try:
-            user_input = input("\nYou: ")
+    print("\nSystem status:")
+    print(get_status())
 
-            if user_input.lower().strip() == "exit":
-                break
-
-            print("\nAB-AI:", ai.respond(user_input))
-
-        except KeyboardInterrupt:
-            break
-
-        except Exception as error:
-            logger.error("Runtime error: %s", error)
-            print("An error occurred. Please try again.")
+    print("\nResponse test:")
+    print(respond(
+        "Explain how artificial intelligence works."
+    ))
