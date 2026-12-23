@@ -2,9 +2,10 @@
 """
 AB-AI Integration Engine
 Author: Abdelwahab Bouchiba
-Version: 0.2
+Version: 1.0.0
 
 Central module loader and integration manager.
+Supports package and standalone imports.
 """
 
 import importlib
@@ -16,6 +17,8 @@ logger = logging.getLogger("AB-AI.Integration")
 
 
 class IntegrationEngine:
+
+    VERSION = "1.0.0"
 
     MODULE_NAMES = (
         "language",
@@ -31,13 +34,31 @@ class IntegrationEngine:
         self.errors: Dict[str, str] = {}
         self.initialized = False
 
+    def _import_module(self, name: str):
+        if __package__:
+            try:
+                return importlib.import_module(
+                    f".{name}",
+                    package=__package__
+                )
+            except ModuleNotFoundError as error:
+                # Fall back only when the requested module itself
+                # or its package path cannot be found.
+                if error.name not in (
+                    f"{__package__}.{name}",
+                    __package__,
+                ):
+                    raise
+
+        return importlib.import_module(name)
+
     def load_module(self, name: str) -> bool:
         if name not in self.MODULE_NAMES:
             self.errors[name] = "Unknown module"
             return False
 
         try:
-            module = importlib.import_module(name)
+            module = self._import_module(name)
 
             self.modules[name] = module
             self.available[name] = True
@@ -55,12 +76,21 @@ class IntegrationEngine:
             return False
 
     def initialize(self) -> Dict[str, bool]:
+        self.modules.clear()
+        self.available.clear()
+        self.errors.clear()
+
         for name in self.MODULE_NAMES:
             self.load_module(name)
 
         self.initialized = all(
             self.available.get(name, False)
             for name in self.MODULE_NAMES
+        )
+
+        logger.info(
+            "Integration initialized: %s",
+            self.initialized
         )
 
         return self.available.copy()
@@ -92,8 +122,15 @@ class IntegrationEngine:
 
         return method(*args, **kwargs)
 
-    def register_instance(self, name: str, instance: Any):
+    def register_instance(self, name: str, instance: Any) -> bool:
+        if not isinstance(name, str) or not name.strip():
+            return False
+
+        if instance is None:
+            return False
+
         self.instances[name] = instance
+        return True
 
     def get_instance(self, name: str) -> Optional[Any]:
         return self.instances.get(name)
@@ -101,11 +138,12 @@ class IntegrationEngine:
     def get_status(self) -> Dict[str, Any]:
         return {
             "engine": "AB-AI Integration Engine",
-            "version": "0.2",
+            "version": self.VERSION,
             "initialized": self.initialized,
             "modules": self.available.copy(),
             "loaded_count": len(self.modules),
             "total_modules": len(self.MODULE_NAMES),
+            "registered_instances": len(self.instances),
             "errors": self.errors.copy(),
         }
 
@@ -115,6 +153,8 @@ class IntegrationEngine:
         self.available.clear()
         self.errors.clear()
         self.initialized = False
+
+        logger.info("Integration engine shut down")
 
 
 integration = IntegrationEngine()
