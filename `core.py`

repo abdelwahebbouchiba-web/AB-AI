@@ -31,7 +31,7 @@ class ABAI:
         self.initialize()
 
     def initialize(self):
-        """Initialize and connect all available modules."""
+        """Initialize and connect all available modules"""
 
         if integration is not None:
             try:
