@@ -1,15 +1,16 @@
 
 """
 AB-AI — Reasoning Engine
-Version: 1.0.0
+Version: 1.1.0
 Author: Abdelwahab Bouchiba
 
 Core capabilities:
 - Problem analysis
-- Step-by-step reasoning
-- Basic mathematical calculations
-- Logical condition evaluation
-- Contradiction detection
+- Step-by-step problem decomposition
+- Safe mathematical calculations
+- Logical comparisons
+- Condition evaluation
+- Basic contradiction detection
 - Structured reasoning reports
 
 No external dependencies.
@@ -19,11 +20,16 @@ import ast
 import operator
 import re
 import unicodedata
+import math
 
 
 class ReasoningEngine:
 
-    VERSION = "1.0.0"
+    VERSION = "1.1.0"
+
+    MAX_EXPRESSION_LENGTH = 200
+    MAX_RESULT = 10**100
+    MAX_EXPONENT = 10
 
     OPERATORS = {
         ast.Add: operator.add,
@@ -33,15 +39,6 @@ class ReasoningEngine:
         ast.FloorDiv: operator.floordiv,
         ast.Mod: operator.mod,
         ast.Pow: operator.pow,
-    }
-
-    COMPARISONS = {
-        ast.Eq: operator.eq,
-        ast.NotEq: operator.ne,
-        ast.Lt: operator.lt,
-        ast.LtE: operator.le,
-        ast.Gt: operator.gt,
-        ast.GtE: operator.ge,
     }
 
     KEYWORDS = {
@@ -62,7 +59,7 @@ class ReasoningEngine:
             "comparison": ["compare", "difference", "better"],
             "calculation": ["calculate", "sum", "minus", "equals"],
             "explanation": ["explain", "describe", "meaning"],
-        }
+        },
     }
 
     NEGATIONS = {
@@ -71,9 +68,9 @@ class ReasoningEngine:
         "en": ["not", "no", "never", "cannot"],
     }
 
-    # --------------------------------
+    # --------------------------------------------------
     # TEXT NORMALIZATION
-    # --------------------------------
+    # --------------------------------------------------
 
     @staticmethod
     def normalize(text):
@@ -93,13 +90,13 @@ class ReasoningEngine:
 
         return text.lower().strip()
 
-    # --------------------------------
+    # --------------------------------------------------
     # LANGUAGE KEYWORD DETECTION
-    # --------------------------------
+    # --------------------------------------------------
 
     def detect_language_group(self, text):
 
-        text = self.clean(text)
+        normalized = self.clean(text)
 
         scores = {}
 
@@ -111,24 +108,27 @@ class ReasoningEngine:
 
                 for word in words:
 
-                    if word in text:
+                    if word in normalized:
                         score += 1
 
             scores[language] = score
 
-        best = max(scores, key=scores.get)
+        highest = max(scores.values())
 
-        if scores[best] == 0:
+        if highest == 0:
             return None
 
-        if list(scores.values()).count(scores[best]) > 1:
-            return None
+        winners = [
+            language
+            for language, score in scores.items()
+            if score == highest
+        ]
 
-        return best
+        return winners[0] if len(winners) == 1 else None
 
-    # --------------------------------
+    # --------------------------------------------------
     # TOKENIZATION
-    # --------------------------------
+    # --------------------------------------------------
 
     @staticmethod
     def tokenize(text):
@@ -139,9 +139,9 @@ class ReasoningEngine:
             re.UNICODE
         )
 
-    # --------------------------------
+    # --------------------------------------------------
     # TASK CLASSIFICATION
-    # --------------------------------
+    # --------------------------------------------------
 
     def classify_task(self, text):
 
@@ -154,25 +154,31 @@ class ReasoningEngine:
 
         categories = self.KEYWORDS[language]
 
-        scores = {}
-
-        for category, words in categories.items():
-
-            scores[category] = sum(
-                1 for word in words
+        scores = {
+            category: sum(
+                1
+                for word in words
                 if word in normalized
             )
+            for category, words in categories.items()
+        }
 
-        best = max(scores, key=scores.get)
+        highest = max(scores.values())
 
-        if scores[best] == 0:
+        if highest == 0:
             return "general"
 
-        return best
+        winners = [
+            category
+            for category, score in scores.items()
+            if score == highest
+        ]
 
-    # --------------------------------
+        return winners[0] if len(winners) == 1 else "general"
+
+    # --------------------------------------------------
     # SAFE MATHEMATICAL EVALUATION
-    # --------------------------------
+    # --------------------------------------------------
 
     def _evaluate_node(self, node):
 
@@ -185,6 +191,10 @@ class ReasoningEngine:
                 raise ValueError("Boolean values are not allowed")
 
             if isinstance(node.value, (int, float)):
+
+                if isinstance(node.value, float) and not math.isfinite(node.value):
+                    raise ValueError("Non-finite numbers are not allowed")
+
                 return node.value
 
             raise ValueError("Invalid constant")
@@ -199,12 +209,25 @@ class ReasoningEngine:
             left = self._evaluate_node(node.left)
             right = self._evaluate_node(node.right)
 
-            if isinstance(node.op, ast.Pow) and abs(right) > 10:
-                raise ValueError("Exponent too large")
+            if isinstance(node.op, ast.Pow):
+
+                if abs(right) > self.MAX_EXPONENT:
+                    raise ValueError("Exponent too large")
+
+            if isinstance(node.op, (ast.Mult, ast.Pow)):
+
+                if abs(left) > self.MAX_RESULT or abs(right) > self.MAX_RESULT:
+                    raise ValueError("Operand too large")
 
             result = operation(left, right)
 
-            if abs(result) > 10**100:
+            if isinstance(result, bool):
+                raise ValueError("Invalid result")
+
+            if isinstance(result, float) and not math.isfinite(result):
+                raise ValueError("Non-finite result")
+
+            if abs(result) > self.MAX_RESULT:
                 raise ValueError("Result too large")
 
             return result
@@ -226,34 +249,40 @@ class ReasoningEngine:
     def calculate(self, expression):
 
         if not isinstance(expression, str):
+
             return {
                 "success": False,
                 "result": None,
-                "error": "invalid_input"
+                "error": "invalid_input",
             }
 
         expression = expression.strip()
 
-        if len(expression) > 200:
+        if not expression:
             return {
                 "success": False,
                 "result": None,
-                "error": "expression_too_long"
+                "error": "empty_expression",
+            }
+
+        if len(expression) > self.MAX_EXPRESSION_LENGTH:
+
+            return {
+                "success": False,
+                "result": None,
+                "error": "expression_too_long",
             }
 
         try:
 
-            tree = ast.parse(
-                expression,
-                mode="eval"
-            )
+            tree = ast.parse(expression, mode="eval")
 
             result = self._evaluate_node(tree)
 
             return {
                 "success": True,
                 "result": result,
-                "error": None
+                "error": None,
             }
 
         except ZeroDivisionError:
@@ -261,60 +290,66 @@ class ReasoningEngine:
             return {
                 "success": False,
                 "result": None,
-                "error": "division_by_zero"
+                "error": "division_by_zero",
             }
 
-        except Exception as error:
+        except (ValueError, TypeError, OverflowError, SyntaxError) as error:
 
             return {
                 "success": False,
                 "result": None,
-                "error": str(error)
+                "error": str(error),
             }
 
-    # --------------------------------
+    # --------------------------------------------------
     # BASIC LOGICAL COMPARISON
-    # --------------------------------
+    # --------------------------------------------------
 
     def compare_values(self, first, second, relation):
 
         relations = {
-            "equal": lambda a, b: a == b,
-            "not_equal": lambda a, b: a != b,
-            "greater": lambda a, b: a > b,
-            "less": lambda a, b: a < b,
-            "greater_equal": lambda a, b: a >= b,
-            "less_equal": lambda a, b: a <= b,
+            "equal": operator.eq,
+            "not_equal": operator.ne,
+            "greater": operator.gt,
+            "less": operator.lt,
+            "greater_equal": operator.ge,
+            "less_equal": operator.le,
         }
 
         function = relations.get(relation)
 
         if function is None:
+
             return {
                 "success": False,
                 "result": None,
-                "error": "unknown_relation"
+                "error": "unknown_relation",
             }
 
         try:
 
+            result = function(first, second)
+
+            if not isinstance(result, bool):
+                result = bool(result)
+
             return {
                 "success": True,
-                "result": function(first, second),
-                "error": None
+                "result": result,
+                "error": None,
             }
 
-        except TypeError:
+        except (TypeError, ValueError):
 
             return {
                 "success": False,
                 "result": None,
-                "error": "incompatible_values"
+                "error": "incompatible_values",
             }
 
-    # --------------------------------
+    # --------------------------------------------------
     # CONDITIONAL REASONING
-    # --------------------------------
+    # --------------------------------------------------
 
     def evaluate_condition(self, value, expected, relation):
 
@@ -335,23 +370,27 @@ class ReasoningEngine:
                 if result["result"]
                 else "condition_not_satisfied"
             ),
-            "error": None
+            "error": None,
         }
 
-    # --------------------------------
-    # SIMPLE CONTRADICTION DETECTION
-    # --------------------------------
+    # --------------------------------------------------
+    # NEGATION DETECTION
+    # --------------------------------------------------
 
     def has_negation(self, text):
 
-        words = self.tokenize(text)
+        words = set(self.tokenize(text))
 
-        for language, markers in self.NEGATIONS.items():
+        for markers in self.NEGATIONS.values():
 
             if any(marker in words for marker in markers):
                 return True
 
         return False
+
+    # --------------------------------------------------
+    # BASIC CONTRADICTION DETECTION
+    # --------------------------------------------------
 
     def detect_contradiction(self, first, second):
 
@@ -362,14 +401,14 @@ class ReasoningEngine:
         second_tokens = set(self.tokenize(second))
 
         if not first_tokens or not second_tokens:
+
             return {
                 "contradiction": False,
                 "confidence": 0.0,
-                "reason": "empty_statement"
+                "reason": "empty_statement",
             }
 
         overlap = first_tokens & second_tokens
-
         union = first_tokens | second_tokens
 
         similarity = len(overlap) / len(union)
@@ -391,12 +430,13 @@ class ReasoningEngine:
                 "similar_statements_with_opposite_negation"
                 if detected
                 else "no_clear_contradiction_detected"
-            )
+            ),
+            "method": "rule_based_similarity",
         }
 
-    # --------------------------------
+    # --------------------------------------------------
     # PROBLEM DECOMPOSITION
-    # --------------------------------
+    # --------------------------------------------------
 
     def decompose_problem(self, problem):
 
@@ -417,45 +457,47 @@ class ReasoningEngine:
             sentence = sentence.strip()
 
             if sentence:
+
                 steps.append({
                     "step": len(steps) + 1,
-                    "description": sentence
+                    "description": sentence,
                 })
 
         return steps
 
-    # --------------------------------
+    # --------------------------------------------------
     # REASONING ANALYSIS
-    # --------------------------------
+    # --------------------------------------------------
 
     def analyze(self, text):
 
         text = self.normalize(text)
 
         if not text:
+
             return {
                 "success": False,
-                "error": "empty_input"
+                "error": "empty_input",
             }
 
         task = self.classify_task(text)
-
         steps = self.decompose_problem(text)
+        tokens = self.tokenize(text)
 
         return {
             "success": True,
             "input": text,
             "task": task,
             "language_group": self.detect_language_group(text),
-            "tokens": self.tokenize(text),
-            "word_count": len(self.tokenize(text)),
+            "tokens": tokens,
+            "word_count": len(tokens),
             "steps": steps,
-            "step_count": len(steps)
+            "step_count": len(steps),
         }
 
-    # --------------------------------
-    # REASONING REPORT
-    # --------------------------------
+    # --------------------------------------------------
+    # STRUCTURED REASONING REPORT
+    # --------------------------------------------------
 
     def reason(self, text):
 
@@ -474,15 +516,14 @@ class ReasoningEngine:
             "status": "analyzed",
             "reasoning_method": "rule_based",
             "limitations": (
-                "This engine uses explicit rules and "
-                "basic analysis. It is not a trained "
-                "large language model."
-            )
+                "This engine uses explicit rules and basic "
+                "analysis. It is not a trained large language model."
+            ),
         }
 
-    # --------------------------------
+    # --------------------------------------------------
     # SYSTEM INFORMATION
-    # --------------------------------
+    # --------------------------------------------------
 
     def system_info(self):
 
@@ -495,13 +536,13 @@ class ReasoningEngine:
             "contradiction_detection": True,
             "problem_decomposition": True,
             "external_dependencies": False,
-            "method": "rule_based"
+            "method": "rule_based",
         }
 
 
-# --------------------------------
-# TESTING
-# --------------------------------
+# --------------------------------------------------
+# BASIC TEST
+# --------------------------------------------------
 
 if __name__ == "__main__":
 
