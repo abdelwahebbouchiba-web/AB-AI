@@ -1,7 +1,10 @@
 
 """
 AB-AI Integration Engine
-Connects the language, reasoning, generation and memory modules.
+Author: Abdelwahab Bouchiba
+Version: 0.2
+
+Central module loader and integration manager.
 """
 
 import importlib
@@ -9,49 +12,69 @@ import logging
 from typing import Any, Dict, Optional
 
 
-logger = logging.getLogger("AB-AI")
+logger = logging.getLogger("AB-AI.Integration")
 
 
 class IntegrationEngine:
 
+    MODULE_NAMES = (
+        "language",
+        "reasoning",
+        "generation",
+        "memory",
+    )
+
     def __init__(self):
-        self.modules = {}
-        self.instances = {}
-        self.available = {}
+        self.modules: Dict[str, Any] = {}
+        self.instances: Dict[str, Any] = {}
+        self.available: Dict[str, bool] = {}
+        self.errors: Dict[str, str] = {}
         self.initialized = False
 
     def load_module(self, name: str) -> bool:
+        if name not in self.MODULE_NAMES:
+            self.errors[name] = "Unknown module"
+            return False
+
         try:
             module = importlib.import_module(name)
+
             self.modules[name] = module
             self.available[name] = True
+            self.errors.pop(name, None)
+
             logger.info("Loaded module: %s", name)
             return True
 
-        except ImportError as error:
+        except Exception as error:
+            self.modules.pop(name, None)
             self.available[name] = False
-            logger.warning("Module unavailable: %s - %s", name, error)
+            self.errors[name] = str(error)
+
+            logger.exception("Failed to load module: %s", name)
             return False
 
     def initialize(self) -> Dict[str, bool]:
-        module_names = [
-            "language",
-            "reasoning",
-            "generation",
-            "memory",
-        ]
-
-        for name in module_names:
+        for name in self.MODULE_NAMES:
             self.load_module(name)
 
-        self.initialized = True
+        self.initialized = all(
+            self.available.get(name, False)
+            for name in self.MODULE_NAMES
+        )
+
         return self.available.copy()
 
     def get_module(self, name: str) -> Optional[Any]:
         return self.modules.get(name)
 
-    def call(self, module_name: str, method_name: str,
-             *args, **kwargs) -> Any:
+    def call(
+        self,
+        module_name: str,
+        method_name: str,
+        *args,
+        **kwargs
+    ) -> Any:
 
         module = self.get_module(module_name)
 
@@ -69,18 +92,28 @@ class IntegrationEngine:
 
         return method(*args, **kwargs)
 
+    def register_instance(self, name: str, instance: Any):
+        self.instances[name] = instance
+
+    def get_instance(self, name: str) -> Optional[Any]:
+        return self.instances.get(name)
+
     def get_status(self) -> Dict[str, Any]:
         return {
             "engine": "AB-AI Integration Engine",
+            "version": "0.2",
             "initialized": self.initialized,
             "modules": self.available.copy(),
             "loaded_count": len(self.modules),
+            "total_modules": len(self.MODULE_NAMES),
+            "errors": self.errors.copy(),
         }
 
     def shutdown(self):
         self.instances.clear()
         self.modules.clear()
         self.available.clear()
+        self.errors.clear()
         self.initialized = False
 
 
@@ -93,3 +126,7 @@ def initialize() -> Dict[str, bool]:
 
 def get_status() -> Dict[str, Any]:
     return integration.get_status()
+
+
+def shutdown():
+    integration.shutdown()
