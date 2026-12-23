@@ -1,7 +1,7 @@
 
 """
 AB-AI — Central Core Engine
-Version: 1.2.0
+Version: 1.3.0
 Author: Abdelwahab Bouchiba
 
 Connects:
@@ -20,9 +20,19 @@ import integration
 
 class ABAI:
 
-    VERSION = "1.2.0"
+    VERSION = "1.3.0"
 
     SUPPORTED_LANGUAGES = ("ar", "fr", "en")
+
+    GENERATION_METHODS = {
+        "expand": "expand",
+        "summary": "summarize",
+        "rewrite": "rewrite",
+        "questions": "generate_questions",
+        "introduction": "generate_introduction",
+        "conclusion": "generate_conclusion",
+        "analyze": "analyze"
+    }
 
     def __init__(self):
         self.logger = logging.getLogger("AB-AI")
@@ -38,11 +48,22 @@ class ABAI:
 
     def initialize(self):
 
+        self.initialized = False
+        self.instances.clear()
+
         try:
             integration.initialize()
-            self.modules = integration.integration.modules
 
-            self.instances.clear()
+            manager = getattr(
+                integration,
+                "integration",
+                None
+            )
+
+            if manager is None:
+                return self._error("integration_unavailable")
+
+            self.modules = manager.modules
 
             self._create_engine("language", ["LanguageEngine"])
             self._create_engine("reasoning", ["ReasoningEngine"])
@@ -55,25 +76,33 @@ class ABAI:
             required = (
                 "language",
                 "reasoning",
-                "generation"
+                "generation",
+                "memory"
             )
 
-            self.initialized = all(
-                name in self.instances
-                for name in required
-            )
+            missing = [
+                name for name in required
+                if name not in self.instances
+            ]
 
-            return self.get_status()
+            self.initialized = not missing
+
+            status = self.get_status()
+
+            if missing:
+                status["success"] = False
+                status["missing_engines"] = missing
+            else:
+                status["success"] = True
+
+            return status
 
         except Exception as error:
-            self.initialized = False
             self.logger.exception("Initialization failed")
-
-            return {
-                "success": False,
-                "initialized": False,
-                "error": str(error)
-            }
+            return self._error(
+                "initialization_failed",
+                str(error)
+            )
 
     def _create_engine(self, module_name, class_names):
 
@@ -114,6 +143,23 @@ class ABAI:
         return self.instances.get(name)
 
     # --------------------------------
+    # ERROR HANDLING
+    # --------------------------------
+
+    @staticmethod
+    def _error(code, details=None):
+
+        result = {
+            "success": False,
+            "error": code
+        }
+
+        if details is not None:
+            result["details"] = str(details)
+
+        return result
+
+    # --------------------------------
     # SAFE METHOD CALLING
     # --------------------------------
 
@@ -146,11 +192,13 @@ class ABAI:
                     if key in parameters or accepts_kwargs
                 }
 
-            except (TypeError, ValueError):
-                accepted = {}
-
-            try:
                 return method(*args, **accepted)
+
+            except (TypeError, ValueError):
+                try:
+                    return method(*args)
+                except Exception:
+                    continue
 
             except Exception:
                 continue
@@ -164,10 +212,7 @@ class ABAI:
     def understand(self, text):
 
         if not isinstance(text, str) or not text.strip():
-            return {
-                "success": False,
-                "error": "empty_input"
-            }
+            return self._error("empty_input")
 
         result = self._call_method(
             self.get_engine("language"),
@@ -175,13 +220,10 @@ class ABAI:
             text
         )
 
-        if result is not None:
+        if isinstance(result, dict):
             return result
 
-        return {
-            "success": False,
-            "error": "language_engine_unavailable"
-        }
+        return self._error("language_engine_unavailable")
 
     # --------------------------------
     # REASONING
@@ -190,10 +232,7 @@ class ABAI:
     def think(self, text):
 
         if not isinstance(text, str) or not text.strip():
-            return {
-                "success": False,
-                "error": "empty_input"
-            }
+            return self._error("empty_input")
 
         result = self._call_method(
             self.get_engine("reasoning"),
@@ -204,10 +243,7 @@ class ABAI:
         if result is not None:
             return result
 
-        return {
-            "success": False,
-            "error": "reasoning_engine_unavailable"
-        }
+        return self._error("reasoning_engine_unavailable")
 
     # --------------------------------
     # TEXT GENERATION
@@ -222,50 +258,25 @@ class ABAI:
     ):
 
         if not isinstance(text, str) or not text.strip():
-            return {
-                "success": False,
-                "error": "empty_input"
-            }
+            return self._error("empty_input")
 
         if language not in self.SUPPORTED_LANGUAGES:
-            return {
-                "success": False,
-                "error": "unsupported_language"
-            }
+            return self._error("unsupported_language")
 
-        methods = {
-            "expand": "expand",
-            "summary": "summarize",
-            "rewrite": "rewrite",
-            "questions": "generate_questions",
-            "introduction": "generate_introduction",
-            "conclusion": "generate_conclusion",
-            "analyze": "analyze"
-        }
-
-        method_name = methods.get(mode)
+        method_name = self.GENERATION_METHODS.get(mode)
 
         if method_name is None:
-            return {
-                "success": False,
-                "error": "unsupported_generation_mode"
-            }
+            return self._error("unsupported_generation_mode")
 
         engine = self.get_engine("generation")
 
         if engine is None:
-            return {
-                "success": False,
-                "error": "generation_engine_unavailable"
-            }
+            return self._error("generation_engine_unavailable")
 
         method = getattr(engine, method_name, None)
 
         if not callable(method):
-            return {
-                "success": False,
-                "error": "generation_method_unavailable"
-            }
+            return self._error("generation_method_unavailable")
 
         try:
             parameters = inspect.signature(
@@ -289,20 +300,26 @@ class ABAI:
             result = method(text, **accepted)
 
             if result is None:
-                return {
-                    "success": False,
-                    "error": "generation_returned_empty_result"
-                }
+                return self._error(
+                    "generation_returned_empty_result"
+                )
+
+            if isinstance(result, dict) and result.get("success") is False:
+                return result
+
+            if not isinstance(result, (str, dict, list)):
+                return self._error(
+                    "invalid_generation_result"
+                )
 
             return result
 
         except Exception as error:
             self.logger.exception("Generation failed")
-
-            return {
-                "success": False,
-                "error": str(error)
-            }
+            return self._error(
+                "generation_failed",
+                str(error)
+            )
 
     # --------------------------------
     # MEMORY
@@ -329,10 +346,16 @@ class ABAI:
         else:
             conversation_id = result
 
-        self.conversation_id = conversation_id
-        return self.conversation_id
+        if isinstance(conversation_id, str) and conversation_id:
+            self.conversation_id = conversation_id
+            return conversation_id
+
+        return None
 
     def remember(self, role, content):
+
+        if role not in ("system", "user", "assistant", "tool"):
+            return False
 
         if not isinstance(content, str) or not content:
             return False
@@ -356,7 +379,7 @@ class ABAI:
             content
         )
 
-        return bool(result)
+        return result is True
 
     def get_history(self, limit=50):
 
@@ -387,38 +410,50 @@ class ABAI:
     ):
 
         if not isinstance(text, str) or not text.strip():
-            return {
-                "success": False,
-                "error": "empty_input"
-            }
+            return self._error("empty_input")
 
         if not self.initialized:
-            return {
-                "success": False,
-                "error": "engine_not_initialized"
-            }
+            return self._error("engine_not_initialized")
 
         understanding = self.understand(text)
+
+        if not isinstance(understanding, dict):
+            return self._error("language_analysis_failed")
+
+        if language is not None:
+
+            if language not in self.SUPPORTED_LANGUAGES:
+                return self._error("unsupported_language")
+
+            selected_language = language
+
+        else:
+
+            if understanding.get("valid") is not True:
+                return {
+                    "success": False,
+                    "error": "language_not_supported_or_uncertain",
+                    "language_analysis": understanding
+                }
+
+            selected_language = understanding.get("language")
+
+            if selected_language not in self.SUPPORTED_LANGUAGES:
+                return self._error("language_detection_failed")
+
         reasoning = self.think(text)
 
-        detected_language = language
-
-        if detected_language is None and isinstance(
-            understanding, dict
-        ):
-            detected_language = (
-                understanding.get("language")
-                or understanding.get("detected_language")
+        if isinstance(reasoning, dict) and reasoning.get("success") is False:
+            self.logger.warning(
+                "Reasoning engine returned an error: %s",
+                reasoning.get("error")
             )
-
-        if detected_language not in self.SUPPORTED_LANGUAGES:
-            detected_language = "en"
 
         self.remember("user", text)
 
         generation = self.generate(
             text,
-            language=detected_language,
+            language=selected_language,
             mode=mode,
             **options
         )
@@ -438,12 +473,27 @@ class ABAI:
         response = generation
 
         if isinstance(generation, dict):
+
             response = (
                 generation.get("text")
                 or generation.get("summary")
                 or generation.get("questions")
                 or generation.get("result")
-                or generation
+            )
+
+        if not isinstance(response, (str, list)):
+            return self._error(
+                "invalid_response_result"
+            )
+
+        if isinstance(response, str) and not response.strip():
+            return self._error(
+                "empty_response"
+            )
+
+        if isinstance(response, list) and not response:
+            return self._error(
+                "empty_response"
             )
 
         if isinstance(response, str):
@@ -452,7 +502,7 @@ class ABAI:
         return {
             "success": True,
             "input": text,
-            "language": detected_language,
+            "language": selected_language,
             "mode": mode,
             "understanding": understanding,
             "reasoning": reasoning,
@@ -489,9 +539,7 @@ class ABAI:
             "engine": "AB-AI",
             "version": self.VERSION,
             "initialized": self.initialized,
-            "available_engines": list(
-                self.instances.keys()
-            ),
+            "available_engines": list(self.instances.keys()),
             "engines": status
         }
 
