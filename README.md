@@ -1,76 +1,123 @@
 
 # AB-AI
 
-**AB-AI** is an independent rule-based artificial intelligence system developed by Abdelwahab Bouchiba.
+**AB-AI** is an independent, rule-based artificial intelligence project developed by Abdelwahab Bouchiba.
 
-The project focuses on multilingual text understanding, structured reasoning, text generation, memory management, and modular integration.
+The project provides modular tools for multilingual text analysis, basic reasoning, text generation, and persistent conversation memory.
 
 ## Supported Languages
 
-- Modern Standard Arabic
-- Standard French
-- Standard English
-
-## Core Components
-
-| File | Description |
-|---|---|
-| `core.py` | Central engine connecting all components |
-| `language.py` | Language detection and text analysis |
-| `reasoning.py` | Logical analysis and basic reasoning |
-| `generation.py` | Rule-based text generation |
-| `memory.py` | Conversation and message storage |
-| `integration.py` | Module loading and integration |
+- Arabic (Modern Standard Arabic)
+- French (Standard French)
+- English (Standard English)
 
 ## Features
 
-- Multilingual text analysis
-- Language detection and validation
-- Basic mathematical calculations
-- Logical condition evaluation
-- Contradiction detection
-- Text expansion and summarization
-- Text rewriting
-- Question generation
-- Introduction and conclusion generation
-- Conversation memory
-- Modular architecture
+### Language Engine
+- Language detection using linguistic indicators.
+- Text normalization.
+- Basic language validation.
+- Arabic dialect detection.
+- Support for Arabic, French, and English.
 
-## Technical Information
+### Reasoning Engine
+- Basic problem analysis.
+- Step-by-step problem decomposition.
+- Safe mathematical expression evaluation.
+- Logical comparisons.
+- Basic contradiction detection.
+- Structured reasoning results.
 
-- Language: Python
-- Architecture: Modular
-- Generation: Rule-based
-- Language detection: Rule-based heuristics
-- External dependencies: Standard Python libraries
-- Storage: JSON-based conversation memory
+### Generation Engine
+- Extractive text summarization.
+- Template-based text expansion.
+- Text normalization and rewriting.
+- Question generation.
+- Introduction and conclusion generation.
+- Text formatting and analysis.
+
+### Memory Engine
+- Persistent JSON-based storage.
+- Conversation creation and management.
+- Message history.
+- Conversation search.
+- Rename and delete operations.
+- Memory statistics.
+
+### Integration Engine
+- Modular engine loading.
+- Component registration.
+- Initialization and shutdown management.
+- Integration of the project's core components.
 
 ## Project Structure
 
-```text
-AB-AI/
-│
-├── README.md
-├── core.py
-├── language.py
-├── reasoning.py
-├── generation.py
-├── memory.py
-└── integration.py
+| File | Description |
+|---|---|
+| `core.py` | Central engine |
+| `language.py` | Language processing |
+| `reasoning.py` | Basic reasoning |
+| `generation.py` | Text generation |
+| `memory.py` | Persistent memory |
+| `integration.py` | Component integration |
+| `README.md` | Project documentation |
+
+## Requirements
+
+- Python 3.8 or later.
+- No external Python dependencies.
+
+## Basic Usage
+
+Run the following code from the project directory:
+
+```python
+from core import initialize, respond
+
+if initialize():
+    result = respond(
+        "Explain the importance of artificial intelligence.",
+        language="en"
+    )
+
+    print(result)
 ```
 
-## Important Note
+## Generation Modes
 
-AB-AI currently uses rule-based engines and predefined processing methods.
+The generation engine provides the following modes:
 
-It is an independent AI system under development, not a trained large language model.
+- `summary`
+- `expand`
+- `rewrite`
+- `questions`
+- `introduction`
+- `conclusion`
+- `analyze`
 
-## Author
+## Memory Storage
+
+AB-AI uses JSON files for local conversation storage.
+
+Memory data is created and managed at runtime. Users should protect their local memory files because they may contain conversation content.
+
+## Technical Approach
+
+AB-AI currently uses rule-based processing, linguistic indicators, predefined templates, and structured Python logic.
+
+It is an independent modular project and is not a trained large language model.
+
+## Current Limitations
+
+- Language detection may be uncertain for short or ambiguous text.
+- Arabic dialects are not supported as primary processing languages.
+- Rewriting currently focuses on text normalization.
+- Summarization is extractive and rule-based.
+- Contradiction detection is approximate.
+- Generated content is based on predefined rules and templates.
+
+## Developer
 
 **Abdelwahab Bouchiba**
 
-Developer and creator of AB-AI.
-
-## Project Status
-
-Under active development.
+AB-AI — Independent Artificial Intelligence Project.
