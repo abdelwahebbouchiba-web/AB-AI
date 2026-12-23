@@ -1,10 +1,10 @@
 
 """
 AB-AI — Central Core Engine
-Version: 1.0.0
+Version: 1.1.0
 Author: Abdelwahab Bouchiba
 
-Central engine connecting:
+Connects:
 - Language Engine
 - Reasoning Engine
 - Text Generation Engine
@@ -20,7 +20,7 @@ import integration
 
 class ABAI:
 
-    VERSION = "1.0.0"
+    VERSION = "1.1.0"
 
     def __init__(self):
         self.logger = logging.getLogger("AB-AI")
@@ -28,7 +28,6 @@ class ABAI:
         self.instances = {}
         self.conversation_id = None
         self.initialized = False
-
         self.initialize()
 
     # --------------------------------
@@ -41,29 +40,35 @@ class ABAI:
             integration.initialize()
             self.modules = integration.integration.modules
 
-            self._create_engine("language", [
-                "LanguageEngine"
-            ])
+            self._create_engine(
+                "language",
+                ["LanguageEngine"]
+            )
 
-            self._create_engine("reasoning", [
-                "ReasoningEngine"
-            ])
+            self._create_engine(
+                "reasoning",
+                ["ReasoningEngine"]
+            )
 
-            self._create_engine("generation", [
-                "TextGenerationEngine",
-                "GenerationEngine"
-            ])
+            self._create_engine(
+                "generation",
+                ["GenerationEngine", "TextGenerationEngine"]
+            )
 
-            self._create_engine("memory", [
-                "MemoryEngine"
-            ])
+            self._create_engine(
+                "memory",
+                ["MemoryEngine"]
+            )
 
-            self.initialized = bool(self.instances)
+            self.initialized = (
+                "generation" in self.instances
+                and "reasoning" in self.instances
+            )
 
             return self.get_status()
 
         except Exception as error:
-            self.logger.exception("AB-AI initialization failed")
+            self.logger.exception("Initialization failed")
             return {
                 "success": False,
                 "error": str(error)
@@ -75,14 +80,17 @@ class ABAI:
 
         if module is None:
             self.logger.warning(
-                "Module unavailable: %s", module_name
+                "Module unavailable: %s",
+                module_name
             )
             return None
 
         for class_name in class_names:
 
             engine_class = getattr(
-                module, class_name, None
+                module,
+                class_name,
+                None
             )
 
             if engine_class is None:
@@ -95,7 +103,8 @@ class ABAI:
 
             except Exception:
                 self.logger.exception(
-                    "Could not create %s", class_name
+                    "Could not create %s",
+                    class_name
                 )
 
         return None
@@ -104,21 +113,18 @@ class ABAI:
         return self.instances.get(name)
 
     # --------------------------------
-    # SAFE METHOD CALLING
+    # METHOD CALLING
     # --------------------------------
 
     @staticmethod
-    def _call_text_method(engine, method_names, text,
-                          language=None):
+    def _call_method(engine, method_names, *args, **kwargs):
 
         if engine is None:
             return None
 
-        for method_name in method_names:
+        for name in method_names:
 
-            method = getattr(
-                engine, method_name, None
-            )
+            method = getattr(engine, name, None)
 
             if not callable(method):
                 continue
@@ -128,15 +134,13 @@ class ABAI:
                     method
                 ).parameters
 
-                kwargs = {}
+                accepted = {
+                    key: value
+                    for key, value in kwargs.items()
+                    if key in parameters
+                }
 
-                if language is not None:
-                    if "language" in parameters:
-                        kwargs["language"] = language
-                    elif "lang" in parameters:
-                        kwargs["lang"] = language
-
-                return method(text, **kwargs)
+                return method(*args, **accepted)
 
             except Exception:
                 continue
@@ -144,7 +148,7 @@ class ABAI:
         return None
 
     # --------------------------------
-    # LANGUAGE UNDERSTANDING
+    # LANGUAGE
     # --------------------------------
 
     def understand(self, text):
@@ -155,11 +159,9 @@ class ABAI:
                 "error": "empty_input"
             }
 
-        engine = self.get_engine("language")
-
-        result = self._call_text_method(
-            engine,
-            ["analyze_text", "analyze", "process"],
+        result = self._call_method(
+            self.get_engine("language"),
+            ["analyze_text"],
             text
         )
 
@@ -168,7 +170,6 @@ class ABAI:
 
         return {
             "success": False,
-            "text": text,
             "error": "language_engine_unavailable"
         }
 
@@ -178,10 +179,14 @@ class ABAI:
 
     def think(self, text):
 
-        engine = self.get_engine("reasoning")
+        if not isinstance(text, str) or not text.strip():
+            return {
+                "success": False,
+                "error": "empty_input"
+            }
 
-        result = self._call_text_method(
-            engine,
+        result = self._call_method(
+            self.get_engine("reasoning"),
             ["reason", "analyze"],
             text
         )
@@ -198,30 +203,74 @@ class ABAI:
     # TEXT GENERATION
     # --------------------------------
 
-    def generate(self, text, language=None):
+    def generate(
+        self,
+        text,
+        language="en",
+        mode="expand",
+        **options
+    ):
 
         engine = self.get_engine("generation")
 
-        result = self._call_text_method(
+        if engine is None:
+            return {
+                "success": False,
+                "error": "generation_engine_unavailable"
+            }
+
+        methods = {
+            "expand": ["expand"],
+            "summary": ["summarize"],
+            "rewrite": ["rewrite"],
+            "questions": ["generate_questions"],
+            "introduction": ["generate_introduction"],
+            "conclusion": ["generate_conclusion"],
+            "analyze": ["analyze"]
+        }
+
+        if mode not in methods:
+            return {
+                "success": False,
+                "error": "unsupported_generation_mode"
+            }
+
+        method = getattr(
             engine,
-            [
-                "generate",
-                "generate_text",
-                "respond",
-                "create",
-                "expand"
-            ],
-            text,
-            language
+            methods[mode][0],
+            None
         )
 
-        if result is not None:
-            return result
+        if not callable(method):
+            return {
+                "success": False,
+                "error": "generation_method_unavailable"
+            }
 
-        return {
-            "success": False,
-            "error": "generation_engine_unavailable"
-        }
+        try:
+            parameters = inspect.signature(
+                method
+            ).parameters
+
+            kwargs = dict(options)
+
+            if "language" in parameters:
+                kwargs["language"] = language
+
+            accepted = {
+                key: value
+                for key, value in kwargs.items()
+                if key in parameters
+            }
+
+            return method(text, **accepted)
+
+        except Exception as error:
+            self.logger.exception("Generation failed")
+            return {
+                "success": False,
+                "error": str(error)
+            }
 
     # --------------------------------
     # MEMORY
@@ -231,47 +280,30 @@ class ABAI:
 
         engine = self.get_engine("memory")
 
-        if engine is None:
-            return None
-
-        method = getattr(
-            engine, "create_conversation", None
+        result = self._call_method(
+            engine,
+            ["create_conversation"],
+            title=title
         )
 
-        if not callable(method):
-            return None
-
-        try:
-            parameters = inspect.signature(
-                method
-            ).parameters
-
-            if "title" in parameters:
-                result = method(title=title)
-            else:
-                result = method()
-
-            if isinstance(result, dict):
-                self.conversation_id = (
-                    result.get("id")
-                    or result.get("conversation_id")
-                )
-            else:
-                self.conversation_id = result
-
-            return self.conversation_id
-
-        except Exception:
-            self.logger.exception(
-                "Could not create conversation"
+        if isinstance(result, dict):
+            self.conversation_id = (
+                result.get("id")
+                or result.get("conversation_id")
             )
-            return None
+        else:
+            self.conversation_id = result
+
+        return self.conversation_id
 
     def remember(self, role, content):
 
+        if not content:
+            return False
+
         engine = self.get_engine("memory")
 
-        if engine is None or not content:
+        if engine is None:
             return False
 
         if self.conversation_id is None:
@@ -280,26 +312,15 @@ class ABAI:
         if self.conversation_id is None:
             return False
 
-        method = getattr(
-            engine, "add_message", None
+        result = self._call_method(
+            engine,
+            ["add_message"],
+            self.conversation_id,
+            role,
+            content
         )
 
-        if not callable(method):
-            return False
-
-        try:
-            method(
-                self.conversation_id,
-                role,
-                content
-            )
-            return True
-
-        except Exception:
-            self.logger.exception(
-                "Could not save message"
-            )
-            return False
+        return result is not None
 
     def get_history(self, limit=50):
 
@@ -308,26 +329,26 @@ class ABAI:
         if engine is None or self.conversation_id is None:
             return []
 
-        method = getattr(
-            engine, "get_history", None
+        result = self._call_method(
+            engine,
+            ["get_history"],
+            self.conversation_id,
+            limit=limit
         )
 
-        if not callable(method):
-            return []
-
-        try:
-            return method(
-                self.conversation_id,
-                limit=limit
-            )
-        except Exception:
-            return []
+        return result if result is not None else []
 
     # --------------------------------
-    # MAIN RESPONSE PIPELINE
+    # MAIN RESPONSE
     # --------------------------------
 
-    def respond(self, text, language=None):
+    def respond(
+        self,
+        text,
+        language=None,
+        mode="expand",
+        **options
+    ):
 
         if not isinstance(text, str) or not text.strip():
             return {
@@ -342,9 +363,6 @@ class ABAI:
             }
 
         understanding = self.understand(text)
-
-        self.remember("user", text)
-
         reasoning = self.think(text)
 
         detected_language = language
@@ -356,9 +374,16 @@ class ABAI:
                     or understanding.get("detected_language")
                 )
 
+        if detected_language not in ("ar", "fr", "en"):
+            detected_language = "en"
+
+        self.remember("user", text)
+
         generation = self.generate(
             text,
-            detected_language
+            language=detected_language,
+            mode=mode,
+            **options
         )
 
         response = generation
@@ -366,7 +391,8 @@ class ABAI:
         if isinstance(generation, dict):
             response = (
                 generation.get("text")
-                or generation.get("response")
+                or generation.get("summary")
+                or generation.get("questions")
                 or generation.get("result")
                 or generation
             )
@@ -378,14 +404,16 @@ class ABAI:
             "success": True,
             "input": text,
             "language": detected_language,
+            "mode": mode,
             "understanding": understanding,
             "reasoning": reasoning,
+            "generation": generation,
             "response": response,
             "conversation_id": self.conversation_id
         }
 
     # --------------------------------
-    # SYSTEM STATUS
+    # STATUS
     # --------------------------------
 
     def get_status(self):
@@ -394,16 +422,18 @@ class ABAI:
 
         for name, engine in self.instances.items():
 
-            info_method = getattr(
-                engine, "system_info", None
+            info = getattr(
+                engine,
+                "system_info",
+                None
             )
 
-            if callable(info_method):
-                try:
-                    status[name] = info_method()
-                except Exception:
-                    status[name] = "available"
-            else:
+            try:
+                status[name] = (
+                    info() if callable(info)
+                    else "available"
+                )
+            except Exception:
                 status[name] = "available"
 
         return {
@@ -436,12 +466,22 @@ def think(text):
     return ai.think(text)
 
 
-def generate(text, language=None):
-    return ai.generate(text, language)
+def generate(text, language="en", mode="expand", **options):
+    return ai.generate(
+        text,
+        language,
+        mode,
+        **options
+    )
 
 
-def respond(text, language=None):
-    return ai.respond(text, language)
+def respond(text, language=None, mode="expand", **options):
+    return ai.respond(
+        text,
+        language,
+        mode,
+        **options
+    )
 
 
 def get_status():
@@ -462,7 +502,9 @@ if __name__ == "__main__":
     print("\nSystem status:")
     print(get_status())
 
-    print("\nResponse test:")
+    print("\nGeneration test:")
     print(respond(
-        "Explain how artificial intelligence works."
+        "Artificial intelligence is an important field.",
+        language="en",
+        mode="expand"
     ))
