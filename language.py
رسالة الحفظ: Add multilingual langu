@@ -1,0 +1,356 @@
+
+"""
+AB-AI — Multilingual Language Engine
+Version: 1.0.0
+Author: Abdelwahab Bouchiba
+
+Supported languages:
+- Modern Standard Arabic
+- Standard French
+- Standard English
+"""
+
+import re
+import unicodedata
+
+
+class LanguageEngine:
+
+    VERSION = "1.0.0"
+
+    LANGUAGES = ("ar", "fr", "en")
+
+    LANGUAGE_NAMES = {
+        "ar": "العربية الفصحى",
+        "fr": "Français standard",
+        "en": "Standard English"
+    }
+
+    ARABIC_DIALECT_MARKERS = {
+        "شنو", "شنوة", "كيفاش", "برشة",
+        "باهي", "نحب", "نجم", "توا",
+        "علاش", "وينك", "قداش", "مريقل",
+        "بزاف", "دابا", "ديال", "عايز",
+        "إزاي", "ليه", "كده", "مش",
+        "شو", "شلون", "هسه", "ماكو",
+        "كتير", "هيك"
+    }
+
+    FRENCH_MARKERS = {
+        "bonjour", "bonsoir", "merci",
+        "comment", "pourquoi", "quand",
+        "avec", "vous", "nous", "une",
+        "des", "les", "est", "sont",
+        "dans", "pour", "mais", "parce",
+        "que", "qui", "quoi", "être",
+        "avoir", "faire", "français",
+        "française", "mon", "ma", "mes",
+        "votre", "notre", "cela", "cette",
+        "ces", "donc", "bien", "aussi"
+    }
+
+    ENGLISH_MARKERS = {
+        "hello", "goodbye", "please",
+        "thank", "thanks", "what", "where",
+        "when", "which", "who", "why",
+        "how", "with", "you", "your",
+        "they", "them", "this", "that",
+        "these", "those", "the", "is",
+        "are", "was", "were", "have",
+        "has", "had", "will", "would",
+        "could", "should", "can", "cannot",
+        "because", "from", "about", "into",
+        "english", "and", "but", "for"
+    }
+
+    ARABIC_LETTERS = re.compile(
+        r"[\u0621-\u064A\u066E-\u06D3]"
+    )
+
+    LATIN_WORDS = re.compile(
+        r"[a-zA-ZÀ-ÖØ-öø-ÿ]+"
+    )
+
+    TOKEN_PATTERN = re.compile(
+        r"[\wÀ-ÿ]+",
+        re.UNICODE
+    )
+
+    # -----------------------------
+    # NORMALIZATION
+    # -----------------------------
+
+    @staticmethod
+    def normalize(text):
+
+        if not isinstance(text, str):
+            return ""
+
+        text = unicodedata.normalize("NFC", text)
+        text = text.replace("\u0640", "")
+
+        return re.sub(r"\s+", " ", text).strip()
+
+    @staticmethod
+    def comparison_form(text):
+
+        text = unicodedata.normalize("NFKC", text)
+
+        result = []
+
+        for char in text:
+
+            if unicodedata.category(char).startswith("M"):
+                continue
+
+            result.append(char.lower())
+
+        return "".join(result)
+
+    # -----------------------------
+    # TOKENIZATION
+    # -----------------------------
+
+    def tokenize(self, text):
+
+        normalized = self.comparison_form(
+            self.normalize(text)
+        )
+
+        return self.TOKEN_PATTERN.findall(normalized)
+
+    # -----------------------------
+    # SCRIPT DETECTION
+    # -----------------------------
+
+    def detect_script(self, text):
+
+        arabic_count = len(
+            self.ARABIC_LETTERS.findall(text)
+        )
+
+        latin_count = len(
+            self.LATIN_WORDS.findall(text)
+        )
+
+        if arabic_count and latin_count:
+            return "mixed"
+
+        if arabic_count:
+            return "arabic"
+
+        if latin_count:
+            return "latin"
+
+        return "unknown"
+
+    # -----------------------------
+    # ARABIC DIALECT CHECK
+    # -----------------------------
+
+    def detect_arabic_dialect(self, text):
+
+        words = set(self.tokenize(text))
+
+        return bool(
+            words & self.ARABIC_DIALECT_MARKERS
+        )
+
+    # -----------------------------
+    # LATIN LANGUAGE SCORING
+    # -----------------------------
+
+    def score_latin_language(self, text):
+
+        words = set(self.tokenize(text))
+
+        french_score = len(
+            words & self.FRENCH_MARKERS
+        )
+
+        english_score = len(
+            words & self.ENGLISH_MARKERS
+        )
+
+        accents = len(
+            re.findall(
+                r"[àâçéèêëîïôùûüÿœæ]",
+                text.lower()
+            )
+        )
+
+        french_score += min(accents, 3)
+
+        return {
+            "fr": french_score,
+            "en": english_score
+        }
+
+    # -----------------------------
+    # LANGUAGE DETECTION
+    # -----------------------------
+
+    def detect_language(self, text):
+
+        text = self.normalize(text)
+
+        if not text:
+            return None
+
+        script = self.detect_script(text)
+
+        if script == "arabic":
+
+            if self.detect_arabic_dialect(text):
+                return None
+
+            return "ar"
+
+        if script != "latin":
+            return None
+
+        scores = self.score_latin_language(text)
+
+        fr_score = scores["fr"]
+        en_score = scores["en"]
+
+        if fr_score == 0 and en_score == 0:
+            return None
+
+        if fr_score > en_score:
+            return "fr"
+
+        if en_score > fr_score:
+            return "en"
+
+        return None
+
+    # -----------------------------
+    # TEXT VALIDATION
+    # -----------------------------
+
+    def validate_text(self, text):
+
+        text = self.normalize(text)
+
+        if not text:
+            return False, None, "empty"
+
+        script = self.detect_script(text)
+
+        if script == "mixed":
+            return False, None, "mixed_language"
+
+        language = self.detect_language(text)
+
+        if language is None:
+
+            if script == "arabic":
+                return False, "ar", "dialect_or_uncertain"
+
+            return False, None, "unsupported_or_uncertain"
+
+        return True, language, None
+
+    # -----------------------------
+    # LANGUAGE INFORMATION
+    # -----------------------------
+
+    def language_info(self, language):
+
+        if language not in self.LANGUAGES:
+            return None
+
+        return {
+            "code": language,
+            "name": self.LANGUAGE_NAMES[language],
+            "supported": True
+        }
+
+    # -----------------------------
+    # COMPLETE TEXT ANALYSIS
+    # -----------------------------
+
+    def analyze_text(self, text):
+
+        normalized = self.normalize(text)
+
+        valid, language, error = self.validate_text(
+            normalized
+        )
+
+        return {
+            "original_text": text,
+            "normalized_text": normalized,
+            "language": language,
+            "language_name": self.LANGUAGE_NAMES.get(language),
+            "script": self.detect_script(normalized),
+            "valid": valid,
+            "error": error,
+            "word_count": len(self.tokenize(normalized)),
+            "character_count": len(normalized),
+            "supported_languages": list(self.LANGUAGES)
+        }
+
+    # -----------------------------
+    # LANGUAGE COMPARISON
+    # -----------------------------
+
+    def same_language(self, first_text, second_text):
+
+        first = self.detect_language(first_text)
+        second = self.detect_language(second_text)
+
+        if first is None or second is None:
+            return False
+
+        return first == second
+
+    # -----------------------------
+    # SYSTEM INFORMATION
+    # -----------------------------
+
+    def system_info(self):
+
+        return {
+            "engine": "AB-AI Language Engine",
+            "version": self.VERSION,
+            "supported_languages": list(self.LANGUAGES),
+            "dialects_enabled": False,
+            "external_dependencies": False,
+            "language_detection": "Rule-based heuristic"
+        }
+
+
+# -----------------------------
+# TESTING
+# -----------------------------
+
+if __name__ == "__main__":
+
+    engine = LanguageEngine()
+
+    examples = [
+        "ما اسمك وما وظيفتك؟",
+        "Bonjour, comment allez-vous ?",
+        "Hello, how are you today?",
+        "شنوة اسمك؟",
+        "Hola, ¿cómo estás?"
+    ]
+
+    print("=" * 45)
+    print("AB-AI LANGUAGE ENGINE")
+    print("Version:", engine.VERSION)
+    print("=" * 45)
+
+    for sentence in examples:
+
+        result = engine.analyze_text(sentence)
+
+        print("\nText:", sentence)
+        print("Language:", result["language"])
+        print("Valid:", result["valid"])
+        print("Error:", result["error"])
+
+    print("\nSystem information:")
+    print(engine.system_info())
